@@ -34,6 +34,8 @@ struct AgentEvent: Codable, Equatable {
     /// 그 세션이 도는 터미널 탭 ("ttys003"). 정확한 탭으로 갈 때 쓴다
     var tty: String?
     var time: Date
+    /// 내가 시킨 말. 미니 대화창을 켰을 때만 담고, Flick 이 바로 가져가지 않으면 flick-agent 가 지운다
+    var prompt: String?
 }
 
 struct AgentSession: Codable, Identifiable, Equatable {
@@ -401,5 +403,53 @@ struct AgentApproval: Codable, Equatable {
         if answer == .deny { decision["message"] = "The user denied this request from Flick." }
         let root: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision] as [String: Any]]
         return (try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
+/// Claude Code 가 답을 마쳤을 때 flick-agent 가 Flick 의 미니 대화창에 건네는 것 (이벤트 폴더의 <id>.chat, 나만 읽기).
+/// Flick 은 읽자마자 지우고 <id>.ack 로 받았다고 알린다. 사용자가 보낸 말은 <id>.answer 로 온다 (빈 파일 = 창을 닫음).
+struct AgentChat: Codable, Equatable {
+    var id: String
+    var session: String
+    /// Claude 의 마지막 답
+    var reply: String
+    var cwd: String
+    var app: String?
+    var tty: String?
+    /// 기다리는 flick-agent
+    var pid: Int32
+    var time: Date
+
+    static let maxReply = 20_000
+    static let maxPrompt = 2_000
+
+    static func make(fromHook json: [String: Any], app: String?, tty: String?, pid: Int32, now: Date) -> AgentChat? {
+        guard AgentRules.nonEmpty(json["cursor_version"]) == nil,
+              json["hook_event_name"] as? String == "Stop",
+              let session = AgentRules.nonEmpty(json["session_id"]),
+              let reply = AgentRules.nonEmpty(json["last_assistant_message"]) else { return nil }
+        return AgentChat(id: UUID().uuidString, session: session, reply: cut(reply, maxReply),
+                         cwd: AgentRules.nonEmpty(json["cwd"]) ?? "", app: app, tty: tty, pid: pid, time: now)
+    }
+
+    /// UserPromptSubmit 의 시킨 말. 창에서 보낸 말로 깨어난 것은 <task-notification> 으로 오므로 nil
+    static func prompt(_ json: [String: Any]) -> String? {
+        guard let text = AgentRules.nonEmpty((json["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)),
+              !text.hasPrefix("<task-notification>") else { return nil }
+        return cut(text, maxPrompt)
+    }
+
+    private static func cut(_ text: String, _ max: Int) -> String { text.count > max ? text.prefix(max) + "…" : text }
+
+    /// 종료 코드 2 와 함께 내보내면 Claude Code 가 쉬던 세션을 깨워 이 글을 읽는다 (asyncRewake 훅)
+    static func output(_ text: String) -> String {
+        "The user replied from Flick's mini chat window on this Mac. This is their next message, handle it like any message they type:\n\n" + text
+    }
+
+    /// `claude -p "…"` 처럼 한 번 답하고 끝나는 실행. 훅이 끝나길 기다리느라 늦어지므로 대화창을 띄우지 않는다
+    static func isOneShot(_ argv: [String]) -> Bool {
+        (argv.contains("-p") || argv.contains("--print"))
+            && !argv.contains("--input-format=stream-json")
+            && !zip(argv, argv.dropFirst()).contains { $0 == "--input-format" && $1 == "stream-json" }
     }
 }

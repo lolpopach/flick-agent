@@ -2,6 +2,16 @@
 
 The small command that [Flick](https://flick-site.yangchanhee11.workers.dev) puts in your coding agent's hooks (Claude Code, Codex, Cursor, Antigravity). This is its complete source, so you can read what runs before you connect it. The Flick app itself is closed source.
 
+## Install Flick
+
+flick-agent does nothing useful on its own: it comes inside [Flick](https://github.com/lolpopach/flick-mac), a Mac menu bar app that is free for now. Paste this one line into **Terminal**:
+
+```bash
+curl -fsSL https://flick-site.yangchanhee11.workers.dev/install.sh | bash
+```
+
+Then turn on agent alerts in Settings → Coding & Agents. [Read the script](https://flick-site.yangchanhee11.workers.dev/install.sh) before you run it.
+
 ## What it does
 
 1. The agent's hook runs `flick-agent claude` (or `codex`, `cursor`, `antigravity`) and passes its hook JSON on standard input.
